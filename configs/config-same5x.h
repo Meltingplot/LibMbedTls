@@ -64,11 +64,8 @@ int mbedtls_platform_vsnprintf(char *s, size_t n, const char *format, va_list ar
 }
 #endif
 
-/* We provide hardware entropy via mbedtls_hardware_poll() using TRNG */
-#define MBEDTLS_ENTROPY_HARDWARE_ALT
-
-/* Disable platform entropy poll (no /dev/urandom on bare-metal) */
-#define MBEDTLS_NO_PLATFORM_ENTROPY
+/* PSA takes its random numbers straight from the TRNG via mbedtls_psa_external_get_random() */
+#define MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG
 
 /* ============================================================
  * TLS protocol configuration
@@ -84,15 +81,13 @@ int mbedtls_platform_vsnprintf(char *s, size_t n, const char *format, va_list ar
 #define MBEDTLS_SSL_SRV_C
 #define MBEDTLS_SSL_TLS_C
 
-/* TLS 1.3 uses TLS_AES_128_GCM_SHA256 by default; MBEDTLS_SSL_CIPHERSUITES is
- * a TLS 1.2-only macro and has no effect here. */
+/* TLS 1.3 supports TLS_AES_128_GCM_SHA256 and TLS_AES_256_GCM_SHA384;
+ * MBEDTLS_SSL_CIPHERSUITES is a TLS 1.2-only macro and has no effect here */
 
 /* SSL features */
-#define MBEDTLS_SSL_SERVER_NAME_INDICATION
 #define MBEDTLS_SSL_MAX_FRAGMENT_LENGTH          /* RFC 6066: max fragment length */
 #define MBEDTLS_SSL_RECORD_SIZE_LIMIT           /* RFC 8449: record size limit */
 //#define MBEDTLS_SSL_REJECT_MISSING_RECORD_SIZE_EXT  /* reject clients without record_size_limit or max_fragment_length */
-#define MBEDTLS_SSL_CACHE_C
 #define MBEDTLS_SSL_SESSION_TICKETS
 #define MBEDTLS_SSL_TICKET_C
 #define MBEDTLS_SSL_ALL_ALERT_MESSAGES
@@ -121,8 +116,13 @@ int mbedtls_platform_vsnprintf(char *s, size_t n, const char *format, va_list ar
  * PUKCC hardware accelerates P-256 ECDHE to ~80ms.
  * X25519 would fall back to software (~350ms), so we disable it.
  * Browsers that send X25519 key_share get an HRR to P-256 (~3ms extra on LAN).
+ *
+ * P-384 is enabled only so that certificates issued by a P-384 CA can be
+ * parsed. It runs in software, so the application must keep it out of the
+ * TLS group list (mbedtls_ssl_conf_groups) and the server key must be P-256.
  * ============================================================ */
 #define MBEDTLS_ECP_DP_SECP256R1_ENABLED
+#define MBEDTLS_ECP_DP_SECP384R1_ENABLED
 
 /* ============================================================
  * Crypto modules - only what TLS 1.3 ECDHE-ECDSA + AES-GCM needs
@@ -132,22 +132,21 @@ int mbedtls_platform_vsnprintf(char *s, size_t n, const char *format, va_list ar
 #define MBEDTLS_ASN1_WRITE_C
 #define MBEDTLS_BIGNUM_C
 #define MBEDTLS_CIPHER_C
-#define MBEDTLS_CTR_DRBG_C
 #define MBEDTLS_ECDH_C
 #define MBEDTLS_ECDSA_C
 #define MBEDTLS_ECP_C
-#define MBEDTLS_ENTROPY_C
 #define MBEDTLS_GCM_C
 #define MBEDTLS_MD_C
 #define MBEDTLS_OID_C
 #define MBEDTLS_PK_C
 #define MBEDTLS_PK_PARSE_C
 #define MBEDTLS_SHA256_C
-// SHA-384/512 not needed - only AES-128-GCM-SHA256 cipher suite enabled
+#define MBEDTLS_SHA384_C                        /* ecdsa-with-SHA384 signatures of P-384 CAs, also enables TLS_AES_256_GCM_SHA384 */
 
 /* X.509 certificate support */
 #define MBEDTLS_X509_CRT_PARSE_C
 #define MBEDTLS_X509_USE_C
+#define MBEDTLS_X509_REMOVE_INFO                /* no mbedtls_x509_*_info() text output */
 
 /* PEM parsing for certificates */
 #define MBEDTLS_BASE64_C
@@ -167,8 +166,8 @@ int mbedtls_platform_vsnprintf(char *s, size_t n, const char *format, va_list ar
 /* Use ROM tables for AES to save ~8KB RAM at cost of ~8KB flash */
 #define MBEDTLS_AES_ROM_TABLES
 
-/* Limit MPI size to 256-bit curves (32 bytes) */
-#define MBEDTLS_MPI_MAX_SIZE    32
+/* Limit MPI size to 384-bit curves (48 bytes) */
+#define MBEDTLS_MPI_MAX_SIZE    48
 
 /* ECP window size: the static comb table in ecp_curves.c for P-256 was
    generated for w=5. Setting this to 6 ensures the code can use the full
@@ -190,11 +189,6 @@ int mbedtls_platform_vsnprintf(char *s, size_t n, const char *format, va_list ar
  * ============================================================ */
 #define MBEDTLS_SSL_IN_CONTENT_LEN     2048   /* Must hold a Chromium ClientHello (~1800 bytes) */
 #define MBEDTLS_SSL_OUT_CONTENT_LEN    1024   /* Server records are small (EC cert ~400 bytes) */
-#define MBEDTLS_SSL_CACHE_DEFAULT_MAX_ENTRIES  0      /* Session tickets replace server-side cache */
-#define MBEDTLS_SSL_CACHE_DEFAULT_TIMEOUT      3600
-
-/* Single entropy source (hardware TRNG) */
-#define MBEDTLS_ENTROPY_MAX_SOURCES    1
 
 /* ============================================================
  * Disable features not needed
@@ -202,6 +196,8 @@ int mbedtls_platform_vsnprintf(char *s, size_t n, const char *format, va_list ar
 //#define MBEDTLS_NET_C                          // requires POSIX sockets
 //#define MBEDTLS_TIMING_C                       // requires POSIX time
 //#define MBEDTLS_SSL_CLI_C                      // no TLS client
+//#define MBEDTLS_SSL_CACHE_C                    // session ID cache, only TLS 1.2 uses it
+//#define MBEDTLS_SSL_SERVER_NAME_INDICATION     // no SNI callback is set, so the extension is ignored anyway
 //#define MBEDTLS_DEBUG_C                        // enable for debugging only
 //#define MBEDTLS_ERROR_C                        // enable for debugging only
 
